@@ -1200,33 +1200,108 @@
         initPeer();
       }
 
+      let guestRetryTimer = null;
+      let guestRetryCount = 0;
+
       function initPeer() {
+        // Explicit PeerJS cloud config (more reliable than defaults)
+        const peerOpts = {
+          host: '0.peerjs.com',
+          port: 443,
+          path: '/',
+          secure: true,
+          debug: 1,
+          config: {
+            iceServers: [
+              { urls: 'stun:stun.l.google.com:19302' },
+              { urls: 'stun:stun1.l.google.com:19302' },
+              { urls: 'stun:stun2.l.google.com:19302' }
+            ]
+          }
+        };
+
         const peerId = isHost ? `cinema1960-${roomCode}` : undefined;
-        peer = new Peer(peerId);
+        peer = new Peer(peerId, peerOpts);
 
         peer.on('open', (myId) => {
+          console.log('Peer open, id=', myId, 'isHost=', isHost);
           if (isHost) {
             currentUsersList = [{ id: myId, name: myUsername, ready: false }];
             updateRoomStatusUI();
+            addChatMessage('system', 'Сервер готов. Жду гостей...');
           } else {
-            const targetId = `cinema1960-${roomCode}`;
-            hostConn = peer.connect(targetId, { reliable: true });
-            setupGuestConnection(hostConn);
+            addChatMessage('system', 'Подключаюсь к комнате...');
+            tryConnectToHost();
           }
         });
 
         peer.on('connection', (incoming) => {
           if (!isHost) return;
+          console.log('Incoming connection from', incoming.peer);
           setupHostIncoming(incoming);
         });
 
+        peer.on('disconnected', () => {
+          console.warn('Peer disconnected from signaling server, trying to reconnect...');
+          addChatMessage('system', 'Связь с сервером потеряна, переподключение...');
+          try { peer.reconnect(); } catch (e) {}
+        });
+
         peer.on('error', (err) => {
-          console.warn('PeerJS error:', err);
-          if (err.type === 'peer-unavailable') {
+          console.warn('PeerJS error:', err && err.type, err);
+          const t = err && err.type;
+          if (t === 'peer-unavailable') {
+            // Guest: host not ready yet — retry
+            if (!isHost) {
+              scheduleGuestRetry();
+              return;
+            }
             addChatMessage('system', 'Не удалось найти комнату. Проверь код.');
             showToast('Комната не найдена');
+          } else if (t === 'unavailable-id') {
+            // Host ID already taken (old session). Pick a fresh code message.
+            addChatMessage('system', 'Этот код комнаты занят. Создай комнату заново.');
+            showToast('Код занят — создай новую комнату');
+          } else if (t === 'network' || t === 'server-error' || t === 'socket-error') {
+            addChatMessage('system', 'Проблема с сетью/сервером PeerJS. Проверь интернет и HTTPS.');
+            showToast('Ошибка сети PeerJS');
+          } else if (t === 'browser-incompatible') {
+            addChatMessage('system', 'Браузер не поддерживает WebRTC. Попробуй Chrome / Safari.');
+          } else {
+            addChatMessage('system', 'Ошибка подключения: ' + (t || 'unknown'));
           }
         });
+      }
+
+      function tryConnectToHost() {
+        if (!peer || isHost) return;
+        const targetId = `cinema1960-${roomCode}`;
+        console.log('Connecting to host', targetId, 'attempt', guestRetryCount + 1);
+        try {
+          if (hostConn) {
+            try { hostConn.close(); } catch (e) {}
+          }
+          hostConn = peer.connect(targetId, { reliable: true });
+          setupGuestConnection(hostConn);
+        } catch (e) {
+          console.warn('connect threw', e);
+          scheduleGuestRetry();
+        }
+      }
+
+      function scheduleGuestRetry() {
+        if (isHost) return;
+        if (guestRetryCount >= 15) {
+          addChatMessage('system', 'Не удалось подключиться. Убедись, что хост уже в комнате, код верный, и оба открыли сайт по HTTPS-ссылке (не file://).');
+          showToast('Не удалось найти комнату');
+          return;
+        }
+        guestRetryCount += 1;
+        if (guestRetryTimer) clearTimeout(guestRetryTimer);
+        guestRetryTimer = setTimeout(() => {
+          addChatMessage('system', `Повтор подключения (${guestRetryCount}/15)...`);
+          tryConnectToHost();
+        }, 2000);
       }
 
       function setupHostIncoming(conn) {
@@ -1316,17 +1391,31 @@
 
       function setupGuestConnection(conn) {
         conn.on('open', () => {
+          console.log('Guest data channel open');
+          if (guestRetryTimer) {
+            clearTimeout(guestRetryTimer);
+            guestRetryTimer = null;
+          }
+          guestRetryCount = 0;
           conn.send({ type: 'join', name: myUsername });
+          addChatMessage('system', 'Подключено к комнате!');
+          showToast('Вы в кинозале');
         });
 
         conn.on('data', (data) => {
           handleIncoming(data);
         });
 
+        conn.on('error', (err) => {
+          console.warn('Guest conn error', err);
+          scheduleGuestRetry();
+        });
+
         conn.on('close', () => {
           peerDot.classList.remove('online');
           peerStatusText.textContent = 'Отключено';
-          addChatMessage('system', 'Связь с комнатой прервалась.');
+          addChatMessage('system', 'Связь с комнатой прервалась. Пробую снова...');
+          scheduleGuestRetry();
         });
       }
 
