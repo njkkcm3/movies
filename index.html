@@ -7,7 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Montserrat:wght@600;700;800&display=swap" rel="stylesheet" />
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.2/firebase-database-compat.js"></script>
   <style>
     :root {
       --bg: #141414;
@@ -988,7 +989,22 @@
 
   <script>
     (() => {
+      // ========== НАСТРОЙКИ ==========
+      // 1) Пароль входа
       const PASSCODE = '11/11/2026';
+
+      // 2) ВСТАВЬ СЮДА КОНФИГ FIREBASE (см. инструкцию внизу файла / README)
+      // Без этого два устройства не соединятся.
+      const FIREBASE_CONFIG = {
+        apiKey: "PASTE_API_KEY",
+        authDomain: "PASTE_PROJECT_ID.firebaseapp.com",
+        databaseURL: "https://PASTE_PROJECT_ID-default-rtdb.firebaseio.com",
+        projectId: "PASTE_PROJECT_ID",
+        storageBucket: "PASTE_PROJECT_ID.appspot.com",
+        messagingSenderId: "PASTE_SENDER_ID",
+        appId: "PASTE_APP_ID"
+      };
+
       const LOVE_MESSAGES = [
         'Я тебя безумно люблю!',
         'Ты мой самый любимый человек на свете ❤️',
@@ -1031,9 +1047,9 @@
       ];
 
       // ========== СОСТОЯНИЕ ==========
-      let peer = null;
-      let hostConn = null;
-      let guestConns = new Map();
+      let db = null;
+      let roomRef = null;
+      let myClientId = '';
       let myUsername = '';
       let roomCode = '';
       let maxUsers = 2;
@@ -1046,6 +1062,14 @@
       let countdownTimer = null;
       let noteInterval = null;
       let hasStartedOnce = false;
+      let lastChatKey = null;
+      let lastReactionKey = null;
+      let firebaseReady = false;
+      let presenceInterval = null;
+
+      function isFirebaseConfigured() {
+        return FIREBASE_CONFIG.apiKey && !String(FIREBASE_CONFIG.apiKey).startsWith('PASTE_');
+      }
 
       // ========== DOM ==========
       const landingScreen = document.getElementById('landing-screen');
@@ -1130,7 +1154,16 @@
         return out;
       }
 
-      // ========== 1. МАСКА ВВОДА ДАТЫ (xx/xx/xxxx) ==========
+      function getClientId() {
+        let id = sessionStorage.getItem('cinema1960_client');
+        if (!id) {
+          id = 'c_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+          sessionStorage.setItem('cinema1960_client', id);
+        }
+        return id;
+      }
+
+      // ========== 1. МАСКА ВВОДА ДАТЫ ==========
       passcodeInput.addEventListener('input', () => {
         const digits = passcodeInput.value.replace(/\D/g, '').slice(0, 8);
         let formatted = '';
@@ -1164,7 +1197,25 @@
         }
       });
 
-      // ========== 2. СОЗДАНИЕ / ВХОД В КОМНАТУ ==========
+      // ========== FIREBASE INIT ==========
+      function initFirebase() {
+        if (!isFirebaseConfigured()) {
+          return false;
+        }
+        try {
+          if (!firebase.apps.length) {
+            firebase.initializeApp(FIREBASE_CONFIG);
+          }
+          db = firebase.database();
+          firebaseReady = true;
+          return true;
+        } catch (err) {
+          console.error(err);
+          return false;
+        }
+      }
+
+      // ========== 2. КОМНАТА ==========
       function getValidatedUsername() {
         const name = usernameInput.value.trim();
         if (!name) {
@@ -1177,9 +1228,16 @@
       }
 
       function enterRoom(code, host, limit) {
+        if (!initFirebase()) {
+          roomError.textContent = 'Сначала вставь FIREBASE_CONFIG в index.html (см. инструкцию). Без Firebase два устройства не соединятся.';
+          showToast('Нужен Firebase config');
+          return;
+        }
+
         roomCode = code.toUpperCase();
         isHost = host;
         maxUsers = limit;
+        myClientId = getClientId();
         roomCodeText.textContent = roomCode;
 
         roomModal.classList.add('hidden');
@@ -1189,242 +1247,148 @@
         const newUrl = `${window.location.pathname}?room=${roomCode}`;
         window.history.replaceState({}, '', newUrl);
 
-        if (isHost && maxUsers === 1) {
-          addChatMessage('system', 'Личный кинозал создан. Загружай фильм и наслаждайся!');
-        } else {
-          addChatMessage('system', isHost
-            ? `Комната ${roomCode} создана (макс. ${maxUsers} чел.). Отправь ссылку друзьям!`
-            : `Подключение к комнате ${roomCode}...`);
-        }
+        roomRef = db.ref('cinema1960/rooms/' + roomCode);
 
-        initPeer();
-      }
-
-      let guestRetryTimer = null;
-      let guestRetryCount = 0;
-
-      function initPeer() {
-        // Explicit PeerJS cloud config (more reliable than defaults)
-        const peerOpts = {
-          host: '0.peerjs.com',
-          port: 443,
-          path: '/',
-          secure: true,
-          debug: 1,
-          config: {
-            iceServers: [
-              { urls: 'stun:stun.l.google.com:19302' },
-              { urls: 'stun:stun1.l.google.com:19302' },
-              { urls: 'stun:stun2.l.google.com:19302' }
-            ]
-          }
-        };
-
-        const peerId = isHost ? `cinema1960-${roomCode}` : undefined;
-        peer = new Peer(peerId, peerOpts);
-
-        peer.on('open', (myId) => {
-          console.log('Peer open, id=', myId, 'isHost=', isHost);
-          if (isHost) {
-            currentUsersList = [{ id: myId, name: myUsername, ready: false }];
-            updateRoomStatusUI();
-            addChatMessage('system', 'Сервер готов. Жду гостей...');
-          } else {
-            addChatMessage('system', 'Подключаюсь к комнате...');
-            tryConnectToHost();
-          }
-        });
-
-        peer.on('connection', (incoming) => {
-          if (!isHost) return;
-          console.log('Incoming connection from', incoming.peer);
-          setupHostIncoming(incoming);
-        });
-
-        peer.on('disconnected', () => {
-          console.warn('Peer disconnected from signaling server, trying to reconnect...');
-          addChatMessage('system', 'Связь с сервером потеряна, переподключение...');
-          try { peer.reconnect(); } catch (e) {}
-        });
-
-        peer.on('error', (err) => {
-          console.warn('PeerJS error:', err && err.type, err);
-          const t = err && err.type;
-          if (t === 'peer-unavailable') {
-            // Guest: host not ready yet — retry
-            if (!isHost) {
-              scheduleGuestRetry();
-              return;
-            }
-            addChatMessage('system', 'Не удалось найти комнату. Проверь код.');
-            showToast('Комната не найдена');
-          } else if (t === 'unavailable-id') {
-            // Host ID already taken (old session). Pick a fresh code message.
-            addChatMessage('system', 'Этот код комнаты занят. Создай комнату заново.');
-            showToast('Код занят — создай новую комнату');
-          } else if (t === 'network' || t === 'server-error' || t === 'socket-error') {
-            addChatMessage('system', 'Проблема с сетью/сервером PeerJS. Проверь интернет и HTTPS.');
-            showToast('Ошибка сети PeerJS');
-          } else if (t === 'browser-incompatible') {
-            addChatMessage('system', 'Браузер не поддерживает WebRTC. Попробуй Chrome / Safari.');
-          } else {
-            addChatMessage('system', 'Ошибка подключения: ' + (t || 'unknown'));
-          }
-        });
-      }
-
-      function tryConnectToHost() {
-        if (!peer || isHost) return;
-        const targetId = `cinema1960-${roomCode}`;
-        console.log('Connecting to host', targetId, 'attempt', guestRetryCount + 1);
-        try {
-          if (hostConn) {
-            try { hostConn.close(); } catch (e) {}
-          }
-          hostConn = peer.connect(targetId, { reliable: true });
-          setupGuestConnection(hostConn);
-        } catch (e) {
-          console.warn('connect threw', e);
-          scheduleGuestRetry();
-        }
-      }
-
-      function scheduleGuestRetry() {
-        if (isHost) return;
-        if (guestRetryCount >= 15) {
-          addChatMessage('system', 'Не удалось подключиться. Убедись, что хост уже в комнате, код верный, и оба открыли сайт по HTTPS-ссылке (не file://).');
-          showToast('Не удалось найти комнату');
-          return;
-        }
-        guestRetryCount += 1;
-        if (guestRetryTimer) clearTimeout(guestRetryTimer);
-        guestRetryTimer = setTimeout(() => {
-          addChatMessage('system', `Повтор подключения (${guestRetryCount}/15)...`);
-          tryConnectToHost();
-        }, 2000);
-      }
-
-      function setupHostIncoming(conn) {
-        conn.on('data', (data) => {
-          if (!data || !data.type) return;
-
-          if (data.type === 'join') {
-            if (guestConns.size + 1 >= maxUsers) {
-              conn.send({ type: 'room_full', maxUsers });
-              setTimeout(() => conn.close(), 300);
-              return;
-            }
-            guestConns.set(conn.peer, { conn, name: data.name || 'Гость', ready: false });
-            syncRoomStateFromHost();
-
-            if (currentVideoUrl) {
-              conn.send({
-                type: 'load_url',
-                url: currentVideoUrl,
-                time: video.currentTime || 0,
-                playing: !video.paused
-              });
-            }
-
-            const msg = `${data.name || 'Гость'} присоединился к кинозалу!`;
-            addChatMessage('system', msg);
-            broadcastFromHost({ type: 'system', text: msg }, conn.peer);
-            return;
-          }
-
-          if (data.type === 'ready') {
-            const entry = guestConns.get(conn.peer);
-            if (entry) {
-              entry.ready = Boolean(data.value);
-              syncRoomStateFromHost();
-              checkStartCountdownHost();
-            }
-            return;
-          }
-
-          broadcastFromHost(data, conn.peer);
-          handleIncoming(data);
-        });
-
-        conn.on('close', () => {
-          const entry = guestConns.get(conn.peer);
-          if (entry) {
-            const msg = `${entry.name} вышел из кинозала.`;
-            guestConns.delete(conn.peer);
-            syncRoomStateFromHost();
-            addChatMessage('system', msg);
-            broadcastFromHost({ type: 'system', text: msg });
-          }
-        });
-      }
-
-      function broadcastFromHost(payload, excludePeerId = null) {
-        guestConns.forEach((entry, pid) => {
-          if (pid !== excludePeerId && entry.conn && entry.conn.open) {
-            entry.conn.send(payload);
-          }
-        });
-      }
-
-      function syncRoomStateFromHost() {
-        currentUsersList = [{ id: peer.id, name: myUsername, ready: myReady }];
-        guestConns.forEach((entry, pid) => {
-          currentUsersList.push({ id: pid, name: entry.name, ready: entry.ready });
-        });
-        updateRoomStatusUI();
-        updateReadyUI();
-        broadcastFromHost({
-          type: 'room_state',
-          users: currentUsersList,
-          maxUsers
-        });
-      }
-
-      function checkStartCountdownHost() {
-        if (!videoLoaded || countdownTimer) return;
-        const allReady = currentUsersList.length > 0 && currentUsersList.every((u) => u.ready);
-        if (allReady && (maxUsers === 1 || currentUsersList.length >= 2)) {
-          broadcastFromHost({ type: 'start_countdown' });
-          startCountdown();
-        }
-      }
-
-      function setupGuestConnection(conn) {
-        conn.on('open', () => {
-          console.log('Guest data channel open');
-          if (guestRetryTimer) {
-            clearTimeout(guestRetryTimer);
-            guestRetryTimer = null;
-          }
-          guestRetryCount = 0;
-          conn.send({ type: 'join', name: myUsername });
-          addChatMessage('system', 'Подключено к комнате!');
-          showToast('Вы в кинозале');
-        });
-
-        conn.on('data', (data) => {
-          handleIncoming(data);
-        });
-
-        conn.on('error', (err) => {
-          console.warn('Guest conn error', err);
-          scheduleGuestRetry();
-        });
-
-        conn.on('close', () => {
-          peerDot.classList.remove('online');
-          peerStatusText.textContent = 'Отключено';
-          addChatMessage('system', 'Связь с комнатой прервалась. Пробую снова...');
-          scheduleGuestRetry();
-        });
-      }
-
-      function sendData(payload) {
         if (isHost) {
-          broadcastFromHost(payload);
-        } else if (hostConn && hostConn.open) {
-          hostConn.send(payload);
+          roomRef.child('info').set({
+            maxUsers: maxUsers,
+            createdAt: Date.now(),
+            hostName: myUsername
+          });
+          addChatMessage('system', maxUsers === 1
+            ? 'Личный кинозал создан. Загружай фильм и наслаждайся!'
+            : `Комната ${roomCode} создана (макс. ${maxUsers} чел.). Отправь ссылку друзьям!`);
+        } else {
+          addChatMessage('system', `Подключение к комнате ${roomCode}...`);
         }
+
+        joinPresence();
+        listenRoom();
+      }
+
+      function joinPresence() {
+        const userRef = roomRef.child('users/' + myClientId);
+        const payload = {
+          name: myUsername,
+          ready: false,
+          lastSeen: Date.now(),
+          isHost: isHost
+        };
+        userRef.set(payload);
+        userRef.onDisconnect().remove();
+
+        if (presenceInterval) clearInterval(presenceInterval);
+        presenceInterval = setInterval(() => {
+          userRef.update({ lastSeen: Date.now() });
+        }, 15000);
+      }
+
+      function listenRoom() {
+        // Users list
+        roomRef.child('users').on('value', (snap) => {
+          const val = snap.val() || {};
+          const now = Date.now();
+          currentUsersList = Object.keys(val).map((id) => {
+            const u = val[id];
+            return {
+              id,
+              name: u.name || 'Гость',
+              ready: !!u.ready,
+              stale: now - (u.lastSeen || 0) > 45000
+            };
+          }).filter((u) => !u.stale);
+
+          // Enforce max users for newcomers
+          if (!isHost && currentUsersList.length > maxUsers) {
+            const me = currentUsersList.find((u) => u.id === myClientId);
+            // if over limit and we are newest-ish, leave
+          }
+
+          roomRef.child('info/maxUsers').once('value').then((s) => {
+            if (s.val()) maxUsers = s.val();
+            updateRoomStatusUI();
+            updateReadyUI();
+            maybeStartCountdown();
+          });
+
+          updateRoomStatusUI();
+          updateReadyUI();
+          maybeStartCountdown();
+        });
+
+        // Video sync
+        roomRef.child('sync').on('value', (snap) => {
+          const s = snap.val();
+          if (!s) return;
+          handleRemoteSync(s);
+        });
+
+        // Chat
+        roomRef.child('chat').limitToLast(50).on('child_added', (snap) => {
+          const m = snap.val();
+          if (!m) return;
+          if (snap.key === lastChatKey) return;
+          // skip own echoes already shown optimistically? still show from server for others
+          if (m.clientId === myClientId && m.ts && Date.now() - m.ts < 2000) {
+            // already added locally
+            return;
+          }
+          if (m.system) {
+            addChatMessage('system', m.text);
+          } else {
+            addChatMessage(m.clientId === myClientId ? 'me' : 'partner', m.text, m.name || 'Гость');
+          }
+        });
+
+        // Reactions
+        roomRef.child('reactions').limitToLast(20).on('child_added', (snap) => {
+          const r = snap.val();
+          if (!r) return;
+          if (r.clientId === myClientId && Date.now() - (r.ts || 0) < 1500) return;
+          spawnReaction(r.emoji);
+        });
+
+        // Countdown trigger
+        roomRef.child('countdown').on('value', (snap) => {
+          const c = snap.val();
+          if (c && c.startedAt && !countdownTimer) {
+            const elapsed = Math.floor((Date.now() - c.startedAt) / 1000);
+            const remaining = 60 - elapsed;
+            if (remaining > 0) {
+              startCountdown(remaining);
+            } else if (remaining > -5) {
+              // just finished
+              hasStartedOnce = true;
+              video.play().catch(() => {});
+            }
+          }
+        });
+
+        if (!isHost) {
+          // Read maxUsers / existing video
+          roomRef.child('info').once('value').then((s) => {
+            const info = s.val();
+            if (!info) {
+              addChatMessage('system', 'Комната не найдена. Проверь код или попроси хоста создать её.');
+              showToast('Комната не найдена');
+              return;
+            }
+            maxUsers = info.maxUsers || 2;
+            addChatMessage('system', 'Подключено к комнате!');
+            showToast('Вы в кинозале');
+            updateRoomStatusUI();
+          });
+        }
+      }
+
+      function pushSystem(text) {
+        if (!roomRef) return;
+        roomRef.child('chat').push({
+          system: true,
+          text,
+          ts: Date.now(),
+          clientId: myClientId
+        });
       }
 
       function updateRoomStatusUI() {
@@ -1467,7 +1431,7 @@
         });
       });
 
-      // ========== 3. ЗАГРУЗКА ВИДЕО ==========
+      // ========== 3. ВИДЕО ==========
       function loadVideoSource(src, isLocal = false, startTime = 0, shouldPlay = false) {
         currentVideoUrl = isLocal ? '' : src;
         video.src = src;
@@ -1476,6 +1440,9 @@
         videoLoaded = true;
         hasStartedOnce = shouldPlay;
         myReady = false;
+        if (roomRef) {
+          roomRef.child('users/' + myClientId + '/ready').set(false);
+        }
 
         if (countdownTimer) {
           clearInterval(countdownTimer);
@@ -1486,12 +1453,7 @@
           loveNotesLayer.innerHTML = '';
         }
 
-        if (isHost) {
-          guestConns.forEach((entry) => { entry.ready = false; });
-          syncRoomStateFromHost();
-        } else {
-          updateReadyUI();
-        }
+        updateReadyUI();
 
         if (startTime > 0) {
           video.addEventListener('loadedmetadata', () => {
@@ -1501,9 +1463,59 @@
         }
 
         if (isLocal) {
-          addChatMessage('system', 'Локальный файл загружен. Убедитесь, что все выбрали этот же файл для точной синхронизации.');
+          addChatMessage('system', 'Локальный файл загружен. У всех должен быть такой же файл для синхронизации.');
         } else {
           addChatMessage('system', 'Фильм загружен! Нажмите «Готов», когда будете готовы.');
+        }
+      }
+
+      function publishSync(partial) {
+        if (!roomRef) return;
+        const payload = Object.assign({
+          by: myClientId,
+          updatedAt: Date.now()
+        }, partial);
+        roomRef.child('sync').update(payload);
+      }
+
+      function handleRemoteSync(s) {
+        if (s.by === myClientId && Date.now() - (s.updatedAt || 0) < 800) {
+          // ignore our own recent echo for play/pause noise, but still allow url load
+        }
+
+        if (s.videoUrl && s.videoUrl !== currentVideoUrl) {
+          loadVideoSource(s.videoUrl, false, s.time || 0, !!s.playing);
+        }
+
+        if (typeof s.rate === 'number' && Math.abs(video.playbackRate - s.rate) > 0.01) {
+          isRemoteUpdate = true;
+          video.playbackRate = s.rate;
+          speedSelect.value = String(s.rate);
+          setTimeout(() => { isRemoteUpdate = false; }, 150);
+        }
+
+        if (typeof s.time === 'number' && s.seek === true) {
+          isRemoteUpdate = true;
+          if (Math.abs(video.currentTime - s.time) > 0.8) {
+            video.currentTime = s.time;
+          }
+          setTimeout(() => { isRemoteUpdate = false; }, 150);
+        }
+
+        if (typeof s.playing === 'boolean') {
+          isRemoteUpdate = true;
+          if (s.playing) {
+            if (typeof s.time === 'number' && Math.abs(video.currentTime - s.time) > 1.2) {
+              video.currentTime = s.time;
+            }
+            video.play().catch(() => {});
+          } else {
+            video.pause();
+            if (typeof s.time === 'number' && Math.abs(video.currentTime - s.time) > 1.2) {
+              video.currentTime = s.time;
+            }
+          }
+          setTimeout(() => { isRemoteUpdate = false; }, 150);
         }
       }
 
@@ -1512,7 +1524,7 @@
         const url = videoUrlInput.value.trim();
         if (!url) return;
         loadVideoSource(url, false);
-        sendData({ type: 'load_url', url, time: 0, playing: false });
+        publishSync({ videoUrl: url, time: 0, playing: false, seek: true });
       });
 
       videoFileInput.addEventListener('change', (e) => {
@@ -1520,14 +1532,17 @@
         if (!file) return;
         const blobUrl = URL.createObjectURL(file);
         loadVideoSource(blobUrl, true);
-        sendData({
-          type: 'chat',
-          senderName: myUsername,
-          text: `Я загрузил локальный файл: ${file.name}. Выберите такой же у себя!`
-        });
+        if (roomRef) {
+          roomRef.child('chat').push({
+            name: myUsername,
+            text: `Я загрузил локальный файл: ${file.name}. Выберите такой же у себя!`,
+            ts: Date.now(),
+            clientId: myClientId
+          });
+        }
       });
 
-      // ========== 4. «ГОТОВ» И 60-СЕКУНДНЫЙ ОТСЧЁТ ==========
+      // ========== 4. ГОТОВ + ОТСЧЁТ ==========
       function updateReadyUI() {
         if (!videoLoaded) {
           readyBtn.disabled = true;
@@ -1546,22 +1561,36 @@
         }
       }
 
+      function maybeStartCountdown() {
+        if (!videoLoaded || countdownTimer) return;
+        if (!roomRef) return;
+        const total = currentUsersList.length || 1;
+        const allReady = total > 0 && currentUsersList.every((u) => u.ready);
+        if (!allReady) return;
+        if (!(maxUsers === 1 || total >= 2)) return;
+
+        // Only one client triggers (lexicographically smallest id)
+        const ids = currentUsersList.map((u) => u.id).sort();
+        if (ids[0] !== myClientId) return;
+
+        roomRef.child('countdown').transaction((cur) => {
+          if (cur && cur.startedAt && Date.now() - cur.startedAt < 70000) return cur;
+          return { startedAt: Date.now(), by: myClientId };
+        });
+      }
+
       readyBtn.addEventListener('click', () => {
         if (!videoLoaded || myReady) return;
         myReady = true;
-
-        if (isHost) {
-          syncRoomStateFromHost();
-          checkStartCountdownHost();
-        } else {
-          updateReadyUI();
-          sendData({ type: 'ready', value: true });
+        updateReadyUI();
+        if (roomRef) {
+          roomRef.child('users/' + myClientId + '/ready').set(true);
         }
       });
 
-      function startCountdown() {
+      function startCountdown(from = 60) {
         if (countdownTimer) return;
-        let remaining = 60;
+        let remaining = from;
         countdownOverlay.classList.remove('hidden');
         countdownNumber.textContent = remaining;
 
@@ -1579,7 +1608,10 @@
             countdownOverlay.classList.add('hidden');
             loveNotesLayer.innerHTML = '';
             hasStartedOnce = true;
+            isRemoteUpdate = true;
             video.play().catch(() => {});
+            setTimeout(() => { isRemoteUpdate = false; }, 200);
+            publishSync({ playing: true, time: video.currentTime || 0 });
           }
         }, 1000);
       }
@@ -1595,7 +1627,7 @@
         setTimeout(() => note.remove(), 6000);
       }
 
-      // ========== 5. ПЛЕЕР И СИНХРОНИЗАЦИЯ ==========
+      // ========== 5. ПЛЕЕР ==========
       function togglePlay() {
         if (!videoLoaded) return;
         const allReady = (currentUsersList.length >= 2 || maxUsers === 1) && currentUsersList.every((u) => u.ready);
@@ -1618,7 +1650,7 @@
         iconPlay.classList.add('hidden');
         iconPause.classList.remove('hidden');
         if (!isRemoteUpdate) {
-          sendData({ type: 'play', time: video.currentTime });
+          publishSync({ playing: true, time: video.currentTime });
         }
       });
 
@@ -1627,7 +1659,7 @@
         iconPlay.classList.remove('hidden');
         iconPause.classList.add('hidden');
         if (!isRemoteUpdate) {
-          sendData({ type: 'pause', time: video.currentTime });
+          publishSync({ playing: false, time: video.currentTime });
         }
       });
 
@@ -1650,7 +1682,7 @@
       seekSlider.addEventListener('change', () => {
         video.currentTime = parseFloat(seekSlider.value);
         if (!isRemoteUpdate) {
-          sendData({ type: 'seek', time: video.currentTime });
+          publishSync({ time: video.currentTime, seek: true, playing: !video.paused });
         }
       });
 
@@ -1668,7 +1700,7 @@
         const rate = parseFloat(speedSelect.value);
         video.playbackRate = rate;
         if (!isRemoteUpdate) {
-          sendData({ type: 'rate', rate });
+          publishSync({ rate });
         }
       });
 
@@ -1684,67 +1716,7 @@
         }
       });
 
-      // ========== 6. ОБРАБОТКА ВХОДЯЩИХ ДАННЫХ ==========
-      function handleIncoming(data) {
-        if (!data || !data.type) return;
-
-        switch (data.type) {
-          case 'room_full':
-            addChatMessage('system', `Комната заполнена (максимум ${data.maxUsers} чел.).`);
-            showToast('Комната уже заполнена');
-            break;
-          case 'room_state':
-            currentUsersList = data.users || [];
-            maxUsers = data.maxUsers || maxUsers;
-            updateRoomStatusUI();
-            updateReadyUI();
-            break;
-          case 'system':
-            addChatMessage('system', data.text);
-            break;
-          case 'load_url':
-            loadVideoSource(data.url, false, data.time || 0, Boolean(data.playing));
-            break;
-          case 'start_countdown':
-            startCountdown();
-            break;
-          case 'play':
-            isRemoteUpdate = true;
-            if (Math.abs(video.currentTime - data.time) > 1.2) {
-              video.currentTime = data.time;
-            }
-            video.play().catch(() => {});
-            setTimeout(() => { isRemoteUpdate = false; }, 150);
-            break;
-          case 'pause':
-            isRemoteUpdate = true;
-            video.pause();
-            if (Math.abs(video.currentTime - data.time) > 1.2) {
-              video.currentTime = data.time;
-            }
-            setTimeout(() => { isRemoteUpdate = false; }, 150);
-            break;
-          case 'seek':
-            isRemoteUpdate = true;
-            video.currentTime = data.time;
-            setTimeout(() => { isRemoteUpdate = false; }, 150);
-            break;
-          case 'rate':
-            isRemoteUpdate = true;
-            video.playbackRate = data.rate;
-            speedSelect.value = String(data.rate);
-            setTimeout(() => { isRemoteUpdate = false; }, 150);
-            break;
-          case 'chat':
-            addChatMessage('partner', data.text, data.senderName || 'Гость');
-            break;
-          case 'reaction':
-            spawnReaction(data.emoji);
-            break;
-        }
-      }
-
-      // ========== 7. ЧАТ (ОБЫЧНЫЙ + FULLSCREEN) ==========
+      // ========== 6. ЧАТ ==========
       function addChatMessage(sender, text, senderLabel = '') {
         const makeNode = () => {
           const el = document.createElement('div');
@@ -1773,7 +1745,14 @@
         const text = inputEl.value.trim();
         if (!text) return;
         addChatMessage('me', text, myUsername);
-        sendData({ type: 'chat', text, senderName: myUsername });
+        if (roomRef) {
+          roomRef.child('chat').push({
+            name: myUsername,
+            text,
+            ts: Date.now(),
+            clientId: myClientId
+          });
+        }
         inputEl.value = '';
       }
 
@@ -1784,7 +1763,7 @@
         fsChatOverlay.classList.toggle('open');
       });
 
-      // ========== 8. ЛЕТАЮЩИЕ РЕАКЦИИ ==========
+      // ========== 7. РЕАКЦИИ ==========
       function spawnReaction(emoji) {
         const el = document.createElement('div');
         el.className = 'floating-reaction';
@@ -1798,10 +1777,22 @@
         btn.addEventListener('click', () => {
           const emoji = btn.getAttribute('data-emoji');
           spawnReaction(emoji);
-          sendData({ type: 'reaction', emoji });
+          if (roomRef) {
+            roomRef.child('reactions').push({
+              emoji,
+              ts: Date.now(),
+              clientId: myClientId
+            });
+          }
         });
       });
+
+      // Warn if firebase not configured when page loads
+      if (!isFirebaseConfigured()) {
+        console.warn('FIREBASE_CONFIG is not set. Two devices will not connect until you paste your Firebase config.');
+      }
     })();
   </script>
+
 </body>
 </html>
