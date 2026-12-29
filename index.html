@@ -322,6 +322,13 @@
       cursor: pointer;
     }
 
+    .external-player {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #000;
+    }
+
     .video-placeholder {
       position: absolute;
       inset: 0;
@@ -870,10 +877,18 @@
       <section class="player-column">
         <div class="video-stage paused" id="video-stage">
           <video id="main-video" playsinline preload="metadata"></video>
+          <iframe
+            id="external-player"
+            class="external-player hidden"
+            title="Внешний видеоплеер"
+            sandbox="allow-forms allow-presentation allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-top-navigation-by-user-activation"
+            allow="autoplay; fullscreen; picture-in-picture"
+            allowfullscreen
+          ></iframe>
 
           <div class="video-placeholder" id="video-placeholder">
             <h3>Выбери фильм для нас</h3>
-            <p>Вставь прямую ссылку на видео (MP4/WebM) или загрузи файл с устройства ниже.</p>
+            <p>Вставь ссылку на видео или сайт с плеером, либо загрузи файл с устройства ниже.</p>
           </div>
 
           <div class="countdown-overlay hidden" id="countdown-overlay">
@@ -948,7 +963,7 @@
               id="video-url-input"
               class="input-field"
               style="padding: 8px 12px; font-size: 0.85rem;"
-              placeholder="Прямая ссылка на видео (MP4/WebM)..."
+              placeholder="Ссылка на видео или сайт с плеером..."
             />
             <button type="submit" class="btn btn-secondary btn-sm">Загрузить</button>
             <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
@@ -1057,6 +1072,7 @@
       let myReady = false;
       let currentUsersList = [];
       let currentVideoUrl = '';
+      let externalPlayerMode = false;
       let videoLoaded = false;
       let isRemoteUpdate = false;
       let countdownTimer = null;
@@ -1096,6 +1112,8 @@
       const workspace = document.getElementById('workspace');
       const videoStage = document.getElementById('video-stage');
       const video = document.getElementById('main-video');
+      const externalPlayer = document.getElementById('external-player');
+      const controlsOverlay = document.getElementById('controls-overlay');
       const videoPlaceholder = document.getElementById('video-placeholder');
 
       const playPauseBtn = document.getElementById('play-pause-btn');
@@ -1356,7 +1374,7 @@
             const remaining = 60 - elapsed;
             if (remaining > 0) {
               startCountdown(remaining);
-            } else if (remaining > -5) {
+            } else if (remaining > -5 && !externalPlayerMode) {
               // just finished
               hasStartedOnce = true;
               video.play().catch(() => {});
@@ -1432,10 +1450,41 @@
       });
 
       // ========== 3. ВИДЕО ==========
+      function getHttpUrl(value) {
+        try {
+          const url = new URL(value);
+          return url.protocol === 'http:' || url.protocol === 'https:' ? url : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function isDirectVideoUrl(url) {
+        return /\.(mp4|webm|ogg|ogv|m4v)$/i.test(url.pathname);
+      }
+
       function loadVideoSource(src, isLocal = false, startTime = 0, shouldPlay = false) {
-        currentVideoUrl = isLocal ? '' : src;
-        video.src = src;
-        video.load();
+        const url = isLocal ? null : getHttpUrl(src);
+        if (!isLocal && !url) return false;
+
+        currentVideoUrl = isLocal ? '' : url.href;
+        const useExternalPlayer = !isLocal && !isDirectVideoUrl(url);
+        externalPlayer.classList.toggle('hidden', !useExternalPlayer);
+        video.classList.toggle('hidden', useExternalPlayer);
+        controlsOverlay.classList.toggle('hidden', useExternalPlayer);
+        videoStage.classList.toggle('paused', !useExternalPlayer);
+
+        if (useExternalPlayer) {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+          externalPlayer.src = url.href;
+        } else {
+          externalPlayer.removeAttribute('src');
+          video.src = isLocal ? src : url.href;
+          video.load();
+        }
+        externalPlayerMode = useExternalPlayer;
         videoPlaceholder.classList.add('hidden');
         videoLoaded = true;
         hasStartedOnce = shouldPlay;
@@ -1455,7 +1504,7 @@
 
         updateReadyUI();
 
-        if (startTime > 0) {
+        if (!useExternalPlayer && startTime > 0) {
           video.addEventListener('loadedmetadata', () => {
             video.currentTime = startTime;
             if (shouldPlay) video.play().catch(() => {});
@@ -1465,8 +1514,11 @@
         if (isLocal) {
           addChatMessage('system', 'Локальный файл загружен. У всех должен быть такой же файл для синхронизации.');
         } else {
-          addChatMessage('system', 'Фильм загружен! Нажмите «Готов», когда будете готовы.');
+          addChatMessage('system', useExternalPlayer
+            ? 'Сайт загружен во внешнем плеере. Используйте его собственные элементы управления.'
+            : 'Фильм загружен! Нажмите «Готов», когда будете готовы.');
         }
+        return true;
       }
 
       function publishSync(partial) {
@@ -1484,8 +1536,13 @@
         }
 
         if (s.videoUrl && s.videoUrl !== currentVideoUrl) {
-          loadVideoSource(s.videoUrl, false, s.time || 0, !!s.playing);
+          if (!loadVideoSource(s.videoUrl, false, s.time || 0, !!s.playing)) {
+            showToast('Ссылка должна начинаться с http:// или https://');
+            return;
+          }
         }
+
+        if (externalPlayerMode) return;
 
         if (typeof s.rate === 'number' && Math.abs(video.playbackRate - s.rate) > 0.01) {
           isRemoteUpdate = true;
@@ -1523,8 +1580,14 @@
         e.preventDefault();
         const url = videoUrlInput.value.trim();
         if (!url) return;
-        loadVideoSource(url, false);
-        publishSync({ videoUrl: url, time: 0, playing: false, seek: true });
+        const parsedUrl = getHttpUrl(url);
+        if (!parsedUrl) {
+          showToast('Введи ссылку, начинающуюся с http:// или https://');
+          return;
+        }
+        if (loadVideoSource(parsedUrl.href, false)) {
+          publishSync({ videoUrl: parsedUrl.href, time: 0, playing: false, seek: true });
+        }
       });
 
       videoFileInput.addEventListener('change', (e) => {
@@ -1608,10 +1671,12 @@
             countdownOverlay.classList.add('hidden');
             loveNotesLayer.innerHTML = '';
             hasStartedOnce = true;
-            isRemoteUpdate = true;
-            video.play().catch(() => {});
-            setTimeout(() => { isRemoteUpdate = false; }, 200);
-            publishSync({ playing: true, time: video.currentTime || 0 });
+            if (!externalPlayerMode) {
+              isRemoteUpdate = true;
+              video.play().catch(() => {});
+              setTimeout(() => { isRemoteUpdate = false; }, 200);
+              publishSync({ playing: true, time: video.currentTime || 0 });
+            }
           }
         }, 1000);
       }
@@ -1630,6 +1695,10 @@
       // ========== 5. ПЛЕЕР ==========
       function togglePlay() {
         if (!videoLoaded) return;
+        if (externalPlayerMode) {
+          showToast('Управляй воспроизведением в плеере сайта');
+          return;
+        }
         const allReady = (currentUsersList.length >= 2 || maxUsers === 1) && currentUsersList.every((u) => u.ready);
         if (!hasStartedOnce && !allReady) {
           showToast('Сначала все участники должны нажать «Готов»!');
