@@ -387,6 +387,22 @@
       letter-spacing: 0.03em;
     }
 
+    .countdown-skip-btn {
+      margin-top: 20px;
+      padding: 10px 18px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text);
+      font: inherit;
+      cursor: pointer;
+      z-index: 2;
+    }
+    .countdown-skip-btn:disabled {
+      opacity: 0.65;
+      cursor: default;
+    }
+
     #love-notes-layer {
       position: absolute;
       inset: 0;
@@ -895,6 +911,9 @@
             <div id="love-notes-layer"></div>
             <div class="countdown-number" id="countdown-number">60</div>
             <div class="countdown-sub" id="countdown-sub">Приготовься, любимый. Фильм начнётся через...</div>
+            <button class="countdown-skip-btn" id="countdown-skip-btn" type="button" disabled>
+              Пропустить заставку (0/2)
+            </button>
           </div>
 
           <div id="reactions-layer"></div>
@@ -1077,6 +1096,9 @@
       let isRemoteUpdate = false;
       let countdownTimer = null;
       let noteInterval = null;
+      let countdownStartedAt = 0;
+      let completedCountdownAt = 0;
+      let currentSkipVotes = {};
       let hasStartedOnce = false;
       let lastChatKey = null;
       let lastReactionKey = null;
@@ -1136,6 +1158,7 @@
 
       const countdownOverlay = document.getElementById('countdown-overlay');
       const countdownNumber = document.getElementById('countdown-number');
+      const countdownSkipBtn = document.getElementById('countdown-skip-btn');
       const loveNotesLayer = document.getElementById('love-notes-layer');
       const reactionsLayer = document.getElementById('reactions-layer');
 
@@ -1341,6 +1364,14 @@
           handleRemoteSync(s);
         });
 
+        roomRef.child('sync/videoUrl').on('value', (snap) => {
+          const sharedUrl = snap.val();
+          if (!sharedUrl || sharedUrl === currentVideoUrl) return;
+          if (!loadVideoSource(sharedUrl, false)) {
+            showToast('Ссылка должна начинаться с http:// или https://');
+          }
+        });
+
         // Chat
         roomRef.child('chat').limitToLast(50).on('child_added', (snap) => {
           const m = snap.val();
@@ -1369,15 +1400,23 @@
         // Countdown trigger
         roomRef.child('countdown').on('value', (snap) => {
           const c = snap.val();
-          if (c && c.startedAt && !countdownTimer) {
+          if (!c) return;
+          countdownStartedAt = c.startedAt || 0;
+          currentSkipVotes = c.skipVotes || {};
+          updateSkipIntroUI();
+          if (c.skippedAt) {
+            if (completedCountdownAt !== c.startedAt || countdownTimer) {
+              finishCountdown();
+            }
+            return;
+          }
+          if (c.startedAt && c.startedAt !== completedCountdownAt && !countdownTimer) {
             const elapsed = Math.floor((Date.now() - c.startedAt) / 1000);
             const remaining = 60 - elapsed;
             if (remaining > 0) {
               startCountdown(remaining);
-            } else if (remaining > -5 && !externalPlayerMode) {
-              // just finished
-              hasStartedOnce = true;
-              video.play().catch(() => {});
+            } else {
+              finishCountdown();
             }
           }
         });
@@ -1417,6 +1456,7 @@
         } else {
           peerDot.classList.remove('online');
         }
+        updateSkipIntroUI();
       }
 
       createRoomBtn.addEventListener('click', () => {
@@ -1530,16 +1570,24 @@
         roomRef.child('sync').update(payload);
       }
 
+      function publishVideoUrl(url) {
+        if (!roomRef) return;
+        roomRef.child('sync').update({
+          videoUrl: url,
+          time: 0,
+          playing: false,
+          seek: true,
+          by: myClientId,
+          updatedAt: Date.now()
+        }).catch((err) => {
+          console.error(err);
+          showToast('Не удалось отправить ссылку участникам комнаты');
+        });
+      }
+
       function handleRemoteSync(s) {
         if (s.by === myClientId && Date.now() - (s.updatedAt || 0) < 800) {
           // ignore our own recent echo for play/pause noise, but still allow url load
-        }
-
-        if (s.videoUrl && s.videoUrl !== currentVideoUrl) {
-          if (!loadVideoSource(s.videoUrl, false, s.time || 0, !!s.playing)) {
-            showToast('Ссылка должна начинаться с http:// или https://');
-            return;
-          }
         }
 
         if (externalPlayerMode) return;
@@ -1586,7 +1634,7 @@
           return;
         }
         if (loadVideoSource(parsedUrl.href, false)) {
-          publishSync({ videoUrl: parsedUrl.href, time: 0, playing: false, seek: true });
+          publishVideoUrl(parsedUrl.href);
         }
       });
 
@@ -1637,7 +1685,7 @@
         if (ids[0] !== myClientId) return;
 
         roomRef.child('countdown').transaction((cur) => {
-          if (cur && cur.startedAt && Date.now() - cur.startedAt < 70000) return cur;
+          if (cur && cur.startedAt && !cur.skippedAt && Date.now() - cur.startedAt < 70000) return cur;
           return { startedAt: Date.now(), by: myClientId };
         });
       }
@@ -1649,6 +1697,38 @@
         if (roomRef) {
           roomRef.child('users/' + myClientId + '/ready').set(true);
         }
+      });
+
+      function updateSkipIntroUI() {
+        const participantIds = currentUsersList.map((user) => user.id);
+        const votes = participantIds.filter((id) => currentSkipVotes[id]).length;
+        const hasVoted = !!currentSkipVotes[myClientId];
+        countdownSkipBtn.textContent = hasVoted
+          ? `Ждём согласия (${votes}/${participantIds.length})`
+          : `Пропустить заставку (${votes}/${participantIds.length})`;
+        countdownSkipBtn.disabled = !countdownTimer
+          || participantIds.length < 2
+          || !participantIds.includes(myClientId)
+          || hasVoted;
+      }
+
+      countdownSkipBtn.addEventListener('click', () => {
+        if (!roomRef || !countdownStartedAt || currentUsersList.length < 2
+          || !currentUsersList.some((user) => user.id === myClientId)) return;
+        roomRef.child('countdown').transaction((cur) => {
+          if (!cur || cur.startedAt !== countdownStartedAt || cur.skippedAt) return cur;
+
+          const skipVotes = Object.assign({}, cur.skipVotes || {}, { [myClientId]: true });
+          const participantIds = currentUsersList.map((user) => user.id);
+          const allAgreed = participantIds.length >= 2
+            && participantIds.every((id) => skipVotes[id]);
+          return allAgreed
+            ? Object.assign({}, cur, { skipVotes, skippedAt: Date.now() })
+            : Object.assign({}, cur, { skipVotes });
+        }).catch((err) => {
+          console.error(err);
+          showToast('Не удалось зарегистрировать голос за пропуск');
+        });
       });
 
       function startCountdown(from = 60) {
@@ -1664,21 +1744,30 @@
           remaining--;
           countdownNumber.textContent = remaining;
           if (remaining <= 0) {
-            clearInterval(countdownTimer);
-            clearInterval(noteInterval);
-            countdownTimer = null;
-            noteInterval = null;
-            countdownOverlay.classList.add('hidden');
-            loveNotesLayer.innerHTML = '';
-            hasStartedOnce = true;
-            if (!externalPlayerMode) {
-              isRemoteUpdate = true;
-              video.play().catch(() => {});
-              setTimeout(() => { isRemoteUpdate = false; }, 200);
-              publishSync({ playing: true, time: video.currentTime || 0 });
-            }
+            finishCountdown();
           }
         }, 1000);
+        updateSkipIntroUI();
+      }
+
+      function finishCountdown() {
+        if (!countdownTimer && countdownOverlay.classList.contains('hidden')
+          && completedCountdownAt === countdownStartedAt) return;
+        if (countdownTimer) clearInterval(countdownTimer);
+        if (noteInterval) clearInterval(noteInterval);
+        countdownTimer = null;
+        noteInterval = null;
+        completedCountdownAt = countdownStartedAt;
+        countdownOverlay.classList.add('hidden');
+        loveNotesLayer.innerHTML = '';
+        hasStartedOnce = true;
+        updateSkipIntroUI();
+        if (!externalPlayerMode) {
+          isRemoteUpdate = true;
+          video.play().catch(() => {});
+          setTimeout(() => { isRemoteUpdate = false; }, 200);
+          publishSync({ playing: true, time: video.currentTime || 0 });
+        }
       }
 
       function spawnLoveNote() {
