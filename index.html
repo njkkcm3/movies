@@ -329,6 +329,13 @@
       background: #000;
     }
 
+    #screen-share-video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #000;
+    }
+
     .video-placeholder {
       position: absolute;
       inset: 0;
@@ -351,87 +358,6 @@
       font-size: 0.9rem;
       max-width: 380px;
       line-height: 1.5;
-    }
-
-    /* ========== ОВЕРЛЕЙ «ГОТОВ» И ОТСЧЁТ 60 СЕК ========== */
-    .countdown-overlay {
-      position: absolute;
-      inset: 0;
-      background: rgba(10, 10, 10, 0.88);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      z-index: 20;
-      overflow: hidden;
-      padding: 24px;
-      text-align: center;
-    }
-
-    .countdown-number {
-      font-family: var(--font-display);
-      font-size: clamp(4.5rem, 14vw, 8.5rem);
-      font-weight: 800;
-      color: var(--text);
-      line-height: 1;
-      z-index: 2;
-      font-variant-numeric: tabular-nums;
-      text-shadow: 0 8px 32px rgba(0, 0, 0, 0.8);
-    }
-
-    .countdown-sub {
-      font-size: 1rem;
-      color: var(--text-muted);
-      margin-top: 12px;
-      z-index: 2;
-      letter-spacing: 0.03em;
-    }
-
-    .countdown-skip-btn {
-      margin-top: 20px;
-      padding: 10px 18px;
-      border: 1px solid rgba(255, 255, 255, 0.25);
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.1);
-      color: var(--text);
-      font: inherit;
-      cursor: pointer;
-      z-index: 2;
-    }
-    .countdown-skip-btn:disabled {
-      opacity: 0.65;
-      cursor: default;
-    }
-
-    #love-notes-layer {
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-      overflow: hidden;
-      z-index: 1;
-    }
-
-    .love-note {
-      position: absolute;
-      max-width: 280px;
-      padding: 8px 14px;
-      background: rgba(20, 20, 20, 0.82);
-      border: 1px solid rgba(229, 9, 20, 0.4);
-      border-radius: 999px;
-      color: #fff;
-      font-size: 0.88rem;
-      font-weight: 500;
-      line-height: 1.3;
-      white-space: nowrap;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-      animation: floatNote 6s ease-in-out forwards;
-    }
-
-    @keyframes floatNote {
-      0% { opacity: 0; transform: translateY(24px) scale(0.92); }
-      15% { opacity: 1; transform: translateY(0) scale(1); }
-      85% { opacity: 1; transform: translateY(-28px) scale(1); }
-      100% { opacity: 0; transform: translateY(-54px) scale(0.95); }
     }
 
     /* ========== СЛОЙ ЛЕТАЮЩИХ РЕАКЦИЙ ========== */
@@ -907,14 +833,7 @@
             <p>Вставь ссылку на видео или сайт с плеером, либо загрузи файл с устройства ниже.</p>
           </div>
 
-          <div class="countdown-overlay hidden" id="countdown-overlay">
-            <div id="love-notes-layer"></div>
-            <div class="countdown-number" id="countdown-number">60</div>
-            <div class="countdown-sub" id="countdown-sub">Приготовься, любимый. Фильм начнётся через...</div>
-            <button class="countdown-skip-btn" id="countdown-skip-btn" type="button" disabled>
-              Пропустить заставку (0/2)
-            </button>
-          </div>
+          <video id="screen-share-video" class="hidden" autoplay playsinline controls></video>
 
           <div id="reactions-layer"></div>
 
@@ -996,6 +915,11 @@
             <button class="btn btn-primary btn-sm" id="ready-btn" disabled>Готов</button>
           </div>
 
+          <div class="ready-controls">
+            <button class="btn btn-secondary btn-sm" id="screen-share-btn" type="button" disabled>Показать вкладку</button>
+            <span class="ready-status" id="screen-share-status">Подключись к комнате для трансляции</span>
+          </div>
+
           <div class="reaction-bar" id="main-reaction-bar">
             <button class="reaction-btn" data-emoji="❤️">❤️</button>
             <button class="reaction-btn" data-emoji="😂">😂</button>
@@ -1039,47 +963,6 @@
         appId: "1:6108568921:web:68b60421c42e3922314048"
       };
 
-      const LOVE_MESSAGES = [
-        'Я тебя безумно люблю!',
-        'Ты мой самый любимый человек на свете ❤️',
-        'Спасибо, что ты есть у меня',
-        'Готовь попкорн, любимый!',
-        'Самый красивый парень смотрит этот фильм сейчас',
-        'Каждая секунда с тобой — счастье',
-        'Ещё чуть-чуть...',
-        'Ты мой самый лучший',
-        'Обожаю твою улыбку',
-        'С тобой даже тишина уютная',
-        'Мой любимый киноман ❤️',
-        'Не могу дождаться, когда обниму тебя',
-        'Ты — моё главное везение',
-        'С тобой любой фильм становится шедевром',
-        'Я так рад, что мы вместе',
-        'Ты невероятно добрый и тёплый',
-        'Мой самый родной человек',
-        'Обещаю не спойлерить (ну почти)',
-        'Ты делаешь меня самым счастливым',
-        'Люблю твой смех больше всего на свете',
-        'Мы идеальная команда',
-        'Спасибо за то, что всегда рядом',
-        'Ты мой главный повод улыбаться по утрам',
-        'С тобой хочется пересмотреть все фильмы мира',
-        'Просто знай: ты мне очень дорог',
-        'Самый лучший вечер — вечер с тобой',
-        'Не отводи взгляд, скоро начнётся магия',
-        'Я всегда буду на твоей стороне',
-        'Ты пахнешь домом и спокойствием',
-        'Люблю тебя сильнее, чем вчера',
-        'Хорошего нам просмотра, родной!',
-        'Ты — лучшее, что со мной случалось',
-        'Готов? Я очень готов смотреть это с тобой!',
-        'Моё сердце бьётся чуть быстрее рядом с тобой',
-        'Ты мой самый красивый секрет',
-        'Спасибо, что выбрал меня',
-        'С каждой минутой люблю тебя всё крепче',
-        'Уже почти начинаем! ❤️'
-      ];
-
       // ========== СОСТОЯНИЕ ==========
       let db = null;
       let roomRef = null;
@@ -1091,19 +974,21 @@
       let myReady = false;
       let currentUsersList = [];
       let currentVideoUrl = '';
+      let currentLocalVideoSrc = '';
       let externalPlayerMode = false;
       let videoLoaded = false;
       let isRemoteUpdate = false;
-      let countdownTimer = null;
-      let noteInterval = null;
-      let countdownStartedAt = 0;
-      let completedCountdownAt = 0;
-      let currentSkipVotes = {};
       let hasStartedOnce = false;
       let lastChatKey = null;
       let lastReactionKey = null;
       let firebaseReady = false;
       let presenceInterval = null;
+      let screenShareOwnerId = '';
+      let screenShareSessionId = '';
+      let screenShareStream = null;
+      let remoteScreenShareStream = null;
+      let screenShareConnections = new Map();
+      let screenShareRestoreSource = null;
 
       function isFirebaseConfigured() {
         return FIREBASE_CONFIG.apiKey && !String(FIREBASE_CONFIG.apiKey).startsWith('PASTE_');
@@ -1135,6 +1020,7 @@
       const videoStage = document.getElementById('video-stage');
       const video = document.getElementById('main-video');
       const externalPlayer = document.getElementById('external-player');
+      const screenShareVideo = document.getElementById('screen-share-video');
       const controlsOverlay = document.getElementById('controls-overlay');
       const videoPlaceholder = document.getElementById('video-placeholder');
 
@@ -1155,11 +1041,8 @@
       const videoFileInput = document.getElementById('video-file-input');
       const readyBtn = document.getElementById('ready-btn');
       const readyStatus = document.getElementById('ready-status');
-
-      const countdownOverlay = document.getElementById('countdown-overlay');
-      const countdownNumber = document.getElementById('countdown-number');
-      const countdownSkipBtn = document.getElementById('countdown-skip-btn');
-      const loveNotesLayer = document.getElementById('love-notes-layer');
+      const screenShareBtn = document.getElementById('screen-share-btn');
+      const screenShareStatus = document.getElementById('screen-share-status');
       const reactionsLayer = document.getElementById('reactions-layer');
 
       const chatMessages = document.getElementById('chat-messages');
@@ -1349,12 +1232,15 @@
             if (s.val()) maxUsers = s.val();
             updateRoomStatusUI();
             updateReadyUI();
-            maybeStartCountdown();
+            maybeStartPlayback();
           });
 
           updateRoomStatusUI();
           updateReadyUI();
-          maybeStartCountdown();
+          maybeStartPlayback();
+          if (screenShareOwnerId === myClientId && screenShareStream) {
+            syncScreenSharePeers();
+          }
         });
 
         // Video sync
@@ -1371,6 +1257,13 @@
             showToast('Ссылка должна начинаться с http:// или https://');
           }
         });
+
+        roomRef.child('screenShare/session').on('value', (snap) => {
+          handleScreenShareSession(snap.val());
+        });
+
+        screenShareBtn.disabled = false;
+        updateScreenShareUI();
 
         // Chat
         roomRef.child('chat').limitToLast(50).on('child_added', (snap) => {
@@ -1395,30 +1288,6 @@
           if (!r) return;
           if (r.clientId === myClientId && Date.now() - (r.ts || 0) < 1500) return;
           spawnReaction(r.emoji);
-        });
-
-        // Countdown trigger
-        roomRef.child('countdown').on('value', (snap) => {
-          const c = snap.val();
-          if (!c) return;
-          countdownStartedAt = c.startedAt || 0;
-          currentSkipVotes = c.skipVotes || {};
-          updateSkipIntroUI();
-          if (c.skippedAt) {
-            if (completedCountdownAt !== c.startedAt || countdownTimer) {
-              finishCountdown();
-            }
-            return;
-          }
-          if (c.startedAt && c.startedAt !== completedCountdownAt && !countdownTimer) {
-            const elapsed = Math.floor((Date.now() - c.startedAt) / 1000);
-            const remaining = 60 - elapsed;
-            if (remaining > 0) {
-              startCountdown(remaining);
-            } else {
-              finishCountdown();
-            }
-          }
         });
 
         if (!isHost) {
@@ -1456,8 +1325,358 @@
         } else {
           peerDot.classList.remove('online');
         }
-        updateSkipIntroUI();
+        updateScreenShareUI();
       }
+
+      function updateScreenShareUI() {
+        const owner = currentUsersList.find((user) => user.id === screenShareOwnerId);
+        const isSharing = !!screenShareOwnerId;
+        const isLocalOwner = screenShareOwnerId === myClientId;
+        screenShareBtn.disabled = !roomRef || (isSharing && !isLocalOwner);
+        screenShareBtn.textContent = isLocalOwner
+          ? 'Остановить показ'
+          : isSharing ? 'Вкладка транслируется' : 'Показать вкладку';
+        if (!roomRef) {
+          screenShareStatus.textContent = 'Подключись к комнате для трансляции';
+        } else if (isLocalOwner) {
+          screenShareStatus.textContent = screenShareStream
+            ? 'Вы транслируете вкладку. Другие видят её, но не могут управлять ею.'
+            : 'Разреши доступ и выбери вкладку браузера.';
+        } else if (isSharing) {
+          screenShareStatus.textContent = `${owner?.name || 'Участник'} показывает вкладку. Видео доступно только для просмотра.`;
+        } else {
+          screenShareStatus.textContent = 'Покажи вкладку Kinogo и включи звук вкладки в окне браузера.';
+        }
+      }
+
+      function screenShareSignalRef(sessionId, ownerId, viewerId) {
+        return roomRef.child(`screenShare/signals/${sessionId}/${ownerId}/${viewerId}`);
+      }
+
+      function handlePeerError(err) {
+        console.error(err);
+        screenShareStatus.textContent = 'Не удалось соединить трансляцию. Проверь подключение.';
+      }
+
+      function createScreenSharePeer(peerId, signalRef, isPresenter) {
+        const pc = new RTCPeerConnection({
+          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+        });
+        const state = {
+          pc,
+          listeners: [],
+          pendingCandidates: [],
+          processingOffer: false
+        };
+        screenShareConnections.set(peerId, state);
+
+        const addListener = (ref, event, callback) => {
+          ref.on(event, callback);
+          state.listeners.push({ ref, event, callback });
+        };
+        const addCandidate = (data) => {
+          if (!data || pc.signalingState === 'closed') return;
+          const candidate = new RTCIceCandidate(data);
+          if (pc.remoteDescription) {
+            pc.addIceCandidate(candidate).catch(handlePeerError);
+          } else {
+            state.pendingCandidates.push(candidate);
+          }
+        };
+        const flushCandidates = () => {
+          const candidates = state.pendingCandidates.splice(0);
+          candidates.forEach((candidate) => {
+            pc.addIceCandidate(candidate).catch(handlePeerError);
+          });
+        };
+
+        pc.onicecandidate = (event) => {
+          if (!event.candidate || screenShareConnections.get(peerId) !== state) return;
+          const key = isPresenter ? 'presenterCandidates' : 'viewerCandidates';
+          signalRef.child(key).push(event.candidate.toJSON()).catch(handlePeerError);
+        };
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'connected') {
+            screenShareStatus.textContent = isPresenter
+              ? 'Ваша вкладка видна участникам.'
+              : 'Подключено к трансляции. Включи звук в плеере при необходимости.';
+          } else if (pc.connectionState === 'failed') {
+            closeScreenSharePeer(peerId);
+            showToast('Не удалось подключиться к трансляции');
+          }
+        };
+
+        if (isPresenter) {
+          screenShareStream.getTracks().forEach((track) => pc.addTrack(track, screenShareStream));
+          const answerRef = signalRef.child('answer');
+          addListener(answerRef, 'value', (snap) => {
+            const answer = snap.val();
+            if (!answer || pc.currentRemoteDescription) return;
+            pc.setRemoteDescription(new RTCSessionDescription(answer))
+              .then(flushCandidates)
+              .catch(handlePeerError);
+          });
+          addListener(signalRef.child('viewerCandidates'), 'child_added', (snap) => {
+            addCandidate(snap.val());
+          });
+        } else {
+          pc.ontrack = (event) => {
+            const stream = event.streams[0] || remoteScreenShareStream || new MediaStream();
+            if (!event.streams[0] && !stream.getTracks().includes(event.track)) {
+              stream.addTrack(event.track);
+            }
+            showRemoteScreenShare(stream);
+            if (event.track.kind === 'video') {
+              event.track.addEventListener('ended', () => {
+                if (remoteScreenShareStream === stream) hideRemoteScreenShare();
+              }, { once: true });
+            }
+          };
+          addListener(signalRef.child('presenterCandidates'), 'child_added', (snap) => {
+            addCandidate(snap.val());
+          });
+        }
+        return { state, addListener, flushCandidates };
+      }
+
+      function closeScreenSharePeer(peerId) {
+        const state = screenShareConnections.get(peerId);
+        if (!state) return;
+        screenShareConnections.delete(peerId);
+        state.listeners.forEach(({ ref, event, callback }) => ref.off(event, callback));
+        state.pc.close();
+      }
+
+      function closeScreenSharePeers() {
+        Array.from(screenShareConnections.keys()).forEach(closeScreenSharePeer);
+      }
+
+      async function connectPresenterToViewer(viewerId) {
+        if (!screenShareStream || screenShareConnections.has(viewerId)) return;
+        const signalRef = screenShareSignalRef(screenShareSessionId, myClientId, viewerId);
+        const { state } = createScreenSharePeer(viewerId, signalRef, true);
+
+        try {
+          const offer = await state.pc.createOffer();
+          await state.pc.setLocalDescription(offer);
+          await signalRef.child('offer').set({
+            type: state.pc.localDescription.type,
+            sdp: state.pc.localDescription.sdp
+          });
+        } catch (err) {
+          handlePeerError(err);
+          closeScreenSharePeer(viewerId);
+        }
+      }
+
+      async function connectViewerToPresenter(ownerId, sessionId) {
+        const signalRef = screenShareSignalRef(sessionId, ownerId, myClientId);
+        const { state, addListener, flushCandidates } = createScreenSharePeer(ownerId, signalRef, false);
+        const offerRef = signalRef.child('offer');
+        const offerListener = async (snap) => {
+          const offer = snap.val();
+          if (!offer || state.processingOffer || state.pc.remoteDescription) return;
+          state.processingOffer = true;
+          try {
+            await state.pc.setRemoteDescription(new RTCSessionDescription(offer));
+            flushCandidates();
+            const answer = await state.pc.createAnswer();
+            await state.pc.setLocalDescription(answer);
+            await signalRef.child('answer').set({
+              type: state.pc.localDescription.type,
+              sdp: state.pc.localDescription.sdp
+            });
+          } catch (err) {
+            handlePeerError(err);
+            closeScreenSharePeer(ownerId);
+          }
+        };
+        addListener(offerRef, 'value', offerListener);
+      }
+
+      function syncScreenSharePeers() {
+        if (screenShareOwnerId !== myClientId || !screenShareStream) return;
+        const activeUserIds = new Set(currentUsersList.map((user) => user.id));
+        Array.from(screenShareConnections.keys()).forEach((peerId) => {
+          if (!activeUserIds.has(peerId)) closeScreenSharePeer(peerId);
+        });
+        currentUsersList.forEach((user) => {
+          if (user.id !== myClientId) connectPresenterToViewer(user.id);
+        });
+      }
+
+      function showRemoteScreenShare(stream) {
+        remoteScreenShareStream = stream;
+        if (!screenShareRestoreSource) {
+          screenShareRestoreSource = {
+            url: currentVideoUrl,
+            localSrc: currentLocalVideoSrc
+          };
+        }
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        externalPlayer.removeAttribute('src');
+        video.classList.add('hidden');
+        externalPlayer.classList.add('hidden');
+        videoPlaceholder.classList.add('hidden');
+        controlsOverlay.classList.add('hidden');
+        screenShareVideo.classList.remove('hidden');
+        screenShareVideo.srcObject = stream;
+        screenShareVideo.muted = true;
+        screenShareVideo.play().catch((err) => {
+          if (err.name !== 'NotAllowedError') handlePeerError(err);
+          screenShareStatus.textContent = 'Нажми воспроизведение в окне трансляции.';
+        });
+        updateScreenShareUI();
+      }
+
+      function hideRemoteScreenShare() {
+        remoteScreenShareStream = null;
+        screenShareVideo.pause();
+        screenShareVideo.srcObject = null;
+        screenShareVideo.classList.add('hidden');
+        const restoreSource = screenShareRestoreSource;
+        screenShareRestoreSource = null;
+        if (restoreSource?.url) {
+          loadVideoSource(restoreSource.url, false);
+        } else if (restoreSource?.localSrc) {
+          loadVideoSource(restoreSource.localSrc, true);
+        } else {
+          videoPlaceholder.classList.remove('hidden');
+          videoLoaded = false;
+          externalPlayerMode = false;
+          video.classList.remove('hidden');
+          controlsOverlay.classList.remove('hidden');
+        }
+        updateScreenShareUI();
+      }
+
+      function handleScreenShareSession(session) {
+        const ownerId = session?.ownerId || '';
+        const sessionId = session?.sessionId || '';
+        if (ownerId === screenShareOwnerId && sessionId === screenShareSessionId) {
+          updateScreenShareUI();
+          if (ownerId === myClientId) syncScreenSharePeers();
+          return;
+        }
+
+        closeScreenSharePeers();
+        if (remoteScreenShareStream) hideRemoteScreenShare();
+        if (screenShareStream && screenShareOwnerId === myClientId && ownerId !== myClientId) {
+          const oldSessionId = screenShareSessionId;
+          roomRef.child('screenShare/session').onDisconnect().cancel().catch((err) => console.error(err));
+          const oldSignals = roomRef.child(`screenShare/signals/${oldSessionId}`);
+          oldSignals.onDisconnect().cancel().catch((err) => console.error(err));
+          oldSignals.remove().catch((err) => console.error(err));
+          screenShareStream.getTracks().forEach((track) => track.stop());
+          screenShareStream = null;
+        }
+        screenShareOwnerId = ownerId;
+        screenShareSessionId = sessionId;
+        updateScreenShareUI();
+        if (!ownerId) return;
+        if (ownerId === myClientId) {
+          syncScreenSharePeers();
+        } else {
+          connectViewerToPresenter(ownerId, sessionId);
+        }
+      }
+
+      async function startScreenShare() {
+        if (!roomRef) return;
+        if (!navigator.mediaDevices?.getDisplayMedia || !window.RTCPeerConnection) {
+          showToast('Трансляция вкладки не поддерживается этим браузером');
+          return;
+        }
+
+        let stream;
+        let sessionRef = null;
+        let reservedSessionId = '';
+        try {
+          stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+          const session = {
+            ownerId: myClientId,
+            sessionId: `s_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+          };
+          sessionRef = roomRef.child('screenShare/session');
+          const result = await sessionRef.transaction((current) => {
+            if (current && current.ownerId !== myClientId) return current;
+            return session;
+          });
+          const activeSession = result.snapshot.val();
+          if (!activeSession || activeSession.ownerId !== myClientId) {
+            stream.getTracks().forEach((track) => track.stop());
+            showToast('Другой участник уже показывает вкладку');
+            return;
+          }
+
+          reservedSessionId = activeSession.sessionId;
+          await sessionRef.onDisconnect().remove();
+          await roomRef.child(`screenShare/signals/${reservedSessionId}`).onDisconnect().remove();
+          screenShareStream = stream;
+          screenShareOwnerId = myClientId;
+          screenShareSessionId = activeSession.sessionId;
+          stream.getVideoTracks()[0]?.addEventListener('ended', stopScreenShare, { once: true });
+          updateScreenShareUI();
+          syncScreenSharePeers();
+        } catch (err) {
+          if (stream) stream.getTracks().forEach((track) => track.stop());
+          if (sessionRef && reservedSessionId) {
+            try {
+              await sessionRef.onDisconnect().cancel();
+              const signalRoot = roomRef.child(`screenShare/signals/${reservedSessionId}`);
+              await signalRoot.onDisconnect().cancel();
+              await sessionRef.transaction((current) => {
+                return current?.ownerId === myClientId && current.sessionId === reservedSessionId
+                  ? null
+                  : current;
+              });
+              await signalRoot.remove();
+            } catch (cleanupErr) {
+              console.error(cleanupErr);
+            }
+          }
+          console.error(err);
+          showToast(err.name === 'NotAllowedError' || err.name === 'AbortError'
+            ? 'Доступ к трансляции не предоставлен'
+            : 'Не удалось начать трансляцию вкладки');
+        }
+      }
+
+      async function stopScreenShare() {
+        const sessionId = screenShareSessionId;
+        if (screenShareStream) {
+          screenShareStream.getTracks().forEach((track) => track.stop());
+          screenShareStream = null;
+        }
+        closeScreenSharePeers();
+        if (roomRef && screenShareOwnerId === myClientId) {
+          const sessionRef = roomRef.child('screenShare/session');
+          try {
+            await sessionRef.onDisconnect().cancel();
+            await sessionRef.transaction((current) => {
+              return current?.ownerId === myClientId && current.sessionId === sessionId ? null : current;
+            });
+            await roomRef.child(`screenShare/signals/${sessionId}`).onDisconnect().cancel();
+            await roomRef.child(`screenShare/signals/${sessionId}`).remove();
+          } catch (err) {
+            console.error(err);
+            showToast('Не удалось остановить трансляцию для участников');
+          }
+        }
+        screenShareOwnerId = '';
+        screenShareSessionId = '';
+        updateScreenShareUI();
+      }
+
+      screenShareBtn.addEventListener('click', () => {
+        if (screenShareOwnerId === myClientId && screenShareStream) {
+          stopScreenShare();
+        } else {
+          startScreenShare();
+        }
+      });
 
       createRoomBtn.addEventListener('click', () => {
         const name = getValidatedUsername();
@@ -1508,9 +1727,20 @@
         if (!isLocal && !url) return false;
 
         currentVideoUrl = isLocal ? '' : url.href;
+        currentLocalVideoSrc = isLocal ? src : '';
         const useExternalPlayer = !isLocal && !isDirectVideoUrl(url);
+        if (remoteScreenShareStream && screenShareOwnerId !== myClientId) {
+          screenShareRestoreSource = {
+            url: currentVideoUrl,
+            localSrc: currentLocalVideoSrc
+          };
+          externalPlayerMode = useExternalPlayer;
+          return true;
+        }
+
         externalPlayer.classList.toggle('hidden', !useExternalPlayer);
         video.classList.toggle('hidden', useExternalPlayer);
+        screenShareVideo.classList.add('hidden');
         controlsOverlay.classList.toggle('hidden', useExternalPlayer);
         videoStage.classList.toggle('paused', !useExternalPlayer);
 
@@ -1531,15 +1761,6 @@
         myReady = false;
         if (roomRef) {
           roomRef.child('users/' + myClientId + '/ready').set(false);
-        }
-
-        if (countdownTimer) {
-          clearInterval(countdownTimer);
-          clearInterval(noteInterval);
-          countdownTimer = null;
-          noteInterval = null;
-          countdownOverlay.classList.add('hidden');
-          loveNotesLayer.innerHTML = '';
         }
 
         updateReadyUI();
@@ -1653,7 +1874,7 @@
         }
       });
 
-      // ========== 4. ГОТОВ + ОТСЧЁТ ==========
+      // ========== 4. ГОТОВ + СТАРТ ==========
       function updateReadyUI() {
         if (!videoLoaded) {
           readyBtn.disabled = true;
@@ -1672,21 +1893,29 @@
         }
       }
 
-      function maybeStartCountdown() {
-        if (!videoLoaded || countdownTimer) return;
-        if (!roomRef) return;
+      function maybeStartPlayback() {
+        if (!videoLoaded || !roomRef || hasStartedOnce) return;
         const total = currentUsersList.length || 1;
         const allReady = total > 0 && currentUsersList.every((u) => u.ready);
         if (!allReady) return;
         if (!(maxUsers === 1 || total >= 2)) return;
 
-        // Only one client triggers (lexicographically smallest id)
         const ids = currentUsersList.map((u) => u.id).sort();
         if (ids[0] !== myClientId) return;
 
-        roomRef.child('countdown').transaction((cur) => {
-          if (cur && cur.startedAt && !cur.skippedAt && Date.now() - cur.startedAt < 70000) return cur;
-          return { startedAt: Date.now(), by: myClientId };
+        hasStartedOnce = true;
+        if (externalPlayerMode) {
+          showToast('Все готовы! Запусти сайт в его собственном плеере.');
+          return;
+        }
+        isRemoteUpdate = true;
+        video.play().then(() => {
+          publishSync({ playing: true, time: video.currentTime || 0 });
+          isRemoteUpdate = false;
+        }).catch((err) => {
+          console.error(err);
+          isRemoteUpdate = false;
+          showToast('Не удалось запустить видео автоматически. Нажми «Воспроизвести».');
         });
       }
 
@@ -1698,88 +1927,6 @@
           roomRef.child('users/' + myClientId + '/ready').set(true);
         }
       });
-
-      function updateSkipIntroUI() {
-        const participantIds = currentUsersList.map((user) => user.id);
-        const votes = participantIds.filter((id) => currentSkipVotes[id]).length;
-        const hasVoted = !!currentSkipVotes[myClientId];
-        countdownSkipBtn.textContent = hasVoted
-          ? `Ждём согласия (${votes}/${participantIds.length})`
-          : `Пропустить заставку (${votes}/${participantIds.length})`;
-        countdownSkipBtn.disabled = !countdownTimer
-          || participantIds.length < 2
-          || !participantIds.includes(myClientId)
-          || hasVoted;
-      }
-
-      countdownSkipBtn.addEventListener('click', () => {
-        if (!roomRef || !countdownStartedAt || currentUsersList.length < 2
-          || !currentUsersList.some((user) => user.id === myClientId)) return;
-        roomRef.child('countdown').transaction((cur) => {
-          if (!cur || cur.startedAt !== countdownStartedAt || cur.skippedAt) return cur;
-
-          const skipVotes = Object.assign({}, cur.skipVotes || {}, { [myClientId]: true });
-          const participantIds = currentUsersList.map((user) => user.id);
-          const allAgreed = participantIds.length >= 2
-            && participantIds.every((id) => skipVotes[id]);
-          return allAgreed
-            ? Object.assign({}, cur, { skipVotes, skippedAt: Date.now() })
-            : Object.assign({}, cur, { skipVotes });
-        }).catch((err) => {
-          console.error(err);
-          showToast('Не удалось зарегистрировать голос за пропуск');
-        });
-      });
-
-      function startCountdown(from = 60) {
-        if (countdownTimer) return;
-        let remaining = from;
-        countdownOverlay.classList.remove('hidden');
-        countdownNumber.textContent = remaining;
-
-        spawnLoveNote();
-        noteInterval = setInterval(spawnLoveNote, 1300);
-
-        countdownTimer = setInterval(() => {
-          remaining--;
-          countdownNumber.textContent = remaining;
-          if (remaining <= 0) {
-            finishCountdown();
-          }
-        }, 1000);
-        updateSkipIntroUI();
-      }
-
-      function finishCountdown() {
-        if (!countdownTimer && countdownOverlay.classList.contains('hidden')
-          && completedCountdownAt === countdownStartedAt) return;
-        if (countdownTimer) clearInterval(countdownTimer);
-        if (noteInterval) clearInterval(noteInterval);
-        countdownTimer = null;
-        noteInterval = null;
-        completedCountdownAt = countdownStartedAt;
-        countdownOverlay.classList.add('hidden');
-        loveNotesLayer.innerHTML = '';
-        hasStartedOnce = true;
-        updateSkipIntroUI();
-        if (!externalPlayerMode) {
-          isRemoteUpdate = true;
-          video.play().catch(() => {});
-          setTimeout(() => { isRemoteUpdate = false; }, 200);
-          publishSync({ playing: true, time: video.currentTime || 0 });
-        }
-      }
-
-      function spawnLoveNote() {
-        const text = LOVE_MESSAGES[Math.floor(Math.random() * LOVE_MESSAGES.length)];
-        const note = document.createElement('div');
-        note.className = 'love-note';
-        note.textContent = text;
-        note.style.left = `${5 + Math.random() * 68}%`;
-        note.style.top = `${12 + Math.random() * 72}%`;
-        loveNotesLayer.appendChild(note);
-        setTimeout(() => note.remove(), 6000);
-      }
 
       // ========== 5. ПЛЕЕР ==========
       function togglePlay() {
